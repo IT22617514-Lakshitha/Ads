@@ -1,0 +1,273 @@
+// This is your Prisma schema file
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  CREATOR
+  ADMIN
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+  PENDING
+}
+
+enum ContentType {
+  IMAGE
+  VIDEO
+  TEXT
+}
+
+enum MediaTier {
+  FREE
+  PREMIUM
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+enum ReportStatus {
+  OPEN
+  REVIEWED
+  RESOLVED
+  DISMISSED
+}
+
+model User {
+  id              String    @id @default(uuid())
+  email           String    @unique
+  username        String    @unique
+  passwordHash    String
+  displayName     String?
+  avatarUrl       String?
+  bannerUrl       String?
+  bio             String?
+  role            Role      @default(USER)
+  isVerified      Boolean   @default(false)
+  isActive        Boolean   @default(true)
+  isCreator       Boolean   @default(false)
+  creatorApproved Boolean   @default(false)
+  subscriptionPrice Decimal? @db.Decimal(10, 2)
+  socialLinks     Json?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  // Relationships
+  posts           Post[]
+  subscribedTo    Subscription[] @relation("Subscriber")
+  subscribers     Subscription[] @relation("Creator")
+  sentMessages    Message[]      @relation("Sender")
+  receivedMessages Message[]     @relation("Receiver")
+  favorites       Favorite[]
+  notifications   Notification[]
+  payments        Payment[]      @relation("Payer")
+  receivedPayments Payment[]     @relation("Payee")
+  reports         Report[]       @relation("Reporter")
+  reportedPosts   Report[]       @relation("ReportedCreator")
+  refreshTokens   RefreshToken[]
+  categories      CreatorCategory[]
+
+  @@index([username])
+  @@index([email])
+  @@map("users")
+}
+
+model Category {
+  id          String  @id @default(uuid())
+  name        String  @unique
+  slug        String  @unique
+  description String?
+  iconUrl     String?
+  color       String?
+
+  creators    CreatorCategory[]
+
+  @@map("categories")
+}
+
+model CreatorCategory {
+  userId     String
+  categoryId String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([userId, categoryId])
+  @@map("creator_categories")
+}
+
+model Post {
+  id          String      @id @default(uuid())
+  creatorId   String
+  title       String?
+  content     String?
+  tier        MediaTier   @default(FREE)
+  contentType ContentType @default(TEXT)
+  isPublished Boolean     @default(true)
+  viewCount   Int         @default(0)
+  likeCount   Int         @default(0)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  creator   User      @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  media     Media[]
+  favorites Favorite[]
+  reports   Report[]
+
+  @@index([creatorId])
+  @@index([tier])
+  @@map("posts")
+}
+
+model Media {
+  id          String    @id @default(uuid())
+  postId      String
+  url         String
+  thumbnailUrl String?
+  blurUrl     String?
+  mediaType   ContentType
+  size        Int?
+  width       Int?
+  height      Int?
+  duration    Int?
+  order       Int       @default(0)
+  createdAt   DateTime  @default(now())
+
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([postId])
+  @@map("media")
+}
+
+model Subscription {
+  id         String             @id @default(uuid())
+  subscriberId String
+  creatorId  String
+  status     SubscriptionStatus @default(PENDING)
+  startDate  DateTime?
+  endDate    DateTime?
+  price      Decimal            @db.Decimal(10, 2)
+  autoRenew  Boolean            @default(true)
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+
+  subscriber User    @relation("Subscriber", fields: [subscriberId], references: [id], onDelete: Cascade)
+  creator    User    @relation("Creator", fields: [creatorId], references: [id], onDelete: Cascade)
+  payments   Payment[]
+
+  @@unique([subscriberId, creatorId])
+  @@index([subscriberId])
+  @@index([creatorId])
+  @@map("subscriptions")
+}
+
+model Payment {
+  id             String        @id @default(uuid())
+  payerId        String
+  payeeId        String
+  subscriptionId String?
+  amount         Decimal       @db.Decimal(10, 2)
+  currency       String        @default("LKR")
+  gateway        String        // payhere | stripe
+  gatewayPaymentId String?
+  status         PaymentStatus @default(PENDING)
+  metadata       Json?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  payer        User         @relation("Payer", fields: [payerId], references: [id])
+  payee        User         @relation("Payee", fields: [payeeId], references: [id])
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id])
+
+  @@index([payerId])
+  @@index([payeeId])
+  @@map("payments")
+}
+
+model Message {
+  id         String   @id @default(uuid())
+  senderId   String
+  receiverId String
+  content    String
+  mediaUrl   String?
+  isRead     Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  sender   User @relation("Sender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver User @relation("Receiver", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@index([senderId, receiverId])
+  @@map("messages")
+}
+
+model Favorite {
+  userId    String
+  postId    String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@id([userId, postId])
+  @@map("favorites")
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  type      String
+  title     String
+  body      String
+  data      Json?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("notifications")
+}
+
+model Report {
+  id               String       @id @default(uuid())
+  reporterId       String
+  creatorId        String?
+  postId           String?
+  reason           String
+  description      String?
+  status           ReportStatus @default(OPEN)
+  adminNote        String?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  reporter User  @relation("Reporter", fields: [reporterId], references: [id])
+  creator  User? @relation("ReportedCreator", fields: [creatorId], references: [id])
+  post     Post? @relation(fields: [postId], references: [id])
+
+  @@map("reports")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
